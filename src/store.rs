@@ -121,7 +121,12 @@ impl Store {
 
     /// Allocates the next free id; never returns 0 (0 means "new" in the spec).
     pub fn next_id(&mut self) -> NotificationId {
-        allocate_id(&self.ids)
+        loop {
+            let candidate = allocate_id(&self.ids);
+            if self.get(candidate).is_none() {
+                return candidate;
+            }
+        }
     }
 
     /// Inserts (or replaces, when `notification.id` matches a live entry) and
@@ -520,13 +525,11 @@ pub struct Group<'a> {
 /// that can never be replaced or closed. A daemon that runs long enough to
 /// wrap `u32` keeps working; it just starts reusing ids that are long gone.
 pub fn allocate_id(counter: &AtomicU32) -> NotificationId {
-    let previous = counter.fetch_add(1, Ordering::Relaxed);
-    match previous.wrapping_add(1) {
-        0 => {
-            counter.store(1, Ordering::Relaxed);
-            1
+    loop {
+        let candidate = counter.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+        if candidate != 0 {
+            return candidate;
         }
-        id => id,
     }
 }
 
@@ -916,6 +919,17 @@ mod tests {
             vec![posted[1], posted[0]],
             "the ones pushed off are remembered, newest first"
         );
+    }
+
+    #[test]
+    fn a_new_toast_after_id_wrap_does_not_replace_a_live_toast() {
+        let mut store = store();
+        let first = store.post(notification("editor", "Saved"));
+        store.id_counter().store(u32::MAX, Ordering::Relaxed);
+        let second = store.post(notification("calendar", "Meeting"));
+        assert_ne!(second, 0);
+        assert_ne!(first, second);
+        assert_eq!(ids(store.toasts()), [first, second]);
     }
 
     #[test]
