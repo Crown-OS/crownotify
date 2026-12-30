@@ -28,14 +28,13 @@ use crownotify::{
     daemon, dbus,
     ipc::{Incoming, IncomingSender, Outgoing, OutgoingReceiver},
     store::Store,
-    ui::{Appearance, NotificationSurfaces, Theme},
+    ui::NotificationSurfaces,
 };
 
 fn main() -> anyhow::Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
     let config = Config::load();
-    let theme = Theme::for_appearance(Appearance::from(config.appearance));
 
     let mut store = Store::new(config.store());
     if let Some(mode) = config.initial_focus_mode()
@@ -58,7 +57,7 @@ fn main() -> anyhow::Result<()> {
         .spawn(move || smol::block_on(session_bus(incoming_sender, ids, outgoing_receiver)))
         .context("spawning the session-bus thread")?;
 
-    let surfaces = NotificationSurfaces::new(theme, config, core.requests, core.snapshots);
+    let surfaces = NotificationSurfaces::new(config, core.requests, core.snapshots);
     crownui::run_surfaces(surfaces).context("running the crownotify windows")
 }
 

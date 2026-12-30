@@ -92,6 +92,9 @@ fn reply(env: Env, notification: Signal<Notification>) -> impl View {
         let accent = env.accent(cx, notification);
         let hint = notification.with(cx, |n| placeholder(n).unwrap_or(REPLY_LABEL).to_string());
         let open = move |runtime: &mut Runtime| env.reply.get(runtime) == Some(id);
+        crate::ui::SystemTheme::protect_reply(cx, move |runtime| {
+            open(runtime) || draft.with(runtime, |text| !text.is_empty())
+        });
         let submit = move |cx: &mut Cx| send(cx, env, id, draft);
         show(
             bind(open),
