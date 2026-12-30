@@ -76,10 +76,19 @@ impl SystemTheme {
             let resolve = move |runtime: &mut Runtime| {
                 settings.with(runtime, |settings| Theme::configured(preference, settings))
             };
-            let theme = resolve(cx);
+            let theme = followed.for_window(resolve(cx));
             cx.effect(move |runtime| followed.follow(resolve(runtime)));
             view(theme)
         })
+    }
+
+    fn for_window(&self, configured: Theme) -> Theme {
+        let palette = lock(&self.0.palette);
+        if palette.editing > 0 {
+            palette.drawn.unwrap_or(configured)
+        } else {
+            configured
+        }
     }
 
     fn keep_reply(&self) -> ReplyGuard {
@@ -161,6 +170,7 @@ mod tests {
         let first = system.keep_reply();
         let second = system.keep_reply();
         system.follow(Theme::dark());
+        assert_eq!(system.for_window(Theme::dark()), Theme::light());
         drop(first);
         assert_eq!(system.revision(), 0);
         drop(second);

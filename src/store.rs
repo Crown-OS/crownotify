@@ -23,8 +23,10 @@
 //! # Threading
 //!
 //! The store lives on the compositor's event-loop thread and is never locked.
-//! The one exception is the id counter, which the D-Bus thread shares as an
-//! `Arc<AtomicU32>` — see [`Store::id_counter`].
+//! The D-Bus thread shares the allocator through [`Store::transport_ids`].
+
+mod ids;
+pub use ids::NotificationIds;
 
 use std::{
     borrow::Cow,
@@ -91,7 +93,7 @@ pub struct Store {
     /// center: a held notification has not happened yet as far as the user is
     /// concerned, but its sender may still replace or withdraw it.
     held: VecDeque<Entry>,
-    ids: Arc<AtomicU32>,
+    ids: NotificationIds,
     /// Index into `config.focus`.
     active_focus: Option<usize>,
 }
@@ -103,30 +105,22 @@ impl Store {
             toasts: VecDeque::new(),
             history: VecDeque::new(),
             held: VecDeque::new(),
-            ids: Arc::new(AtomicU32::new(0)),
+            ids: NotificationIds::default(),
             active_focus: None,
         }
     }
 
-    /// The counter [`Store::next_id`] allocates from, for the D-Bus thread.
-    ///
-    /// `Notify` has to return an id to its caller synchronously, long before
-    /// the UI thread wakes up and posts the notification, so the transport
-    /// allocates the id itself with [`allocate_id`] on this counter and hands
-    /// it to [`Store::post`], which honours it. Sharing the counter is what
-    /// keeps the two allocators from ever colliding.
     pub fn id_counter(&self) -> Arc<AtomicU32> {
-        Arc::clone(&self.ids)
+        self.ids.counter.clone()
     }
 
-    /// Allocates the next free id; never returns 0 (0 means "new" in the spec).
+    /// The transport must skip live notifications even after the counter wraps.
+    pub fn transport_ids(&self) -> NotificationIds {
+        self.ids.clone()
+    }
+
     pub fn next_id(&mut self) -> NotificationId {
-        loop {
-            let candidate = allocate_id(&self.ids);
-            if self.get(candidate).is_none() {
-                return candidate;
-            }
-        }
+        self.ids.next()
     }
 
     /// Inserts (or replaces, when `notification.id` matches a live entry) and
@@ -164,7 +158,7 @@ impl Store {
             entry.received = Instant::now();
             return id;
         }
-        self.ids.fetch_max(id, Ordering::Relaxed);
+        self.ids.record(id, self);
         self.history.retain(|entry| entry.notification.id != id);
 
         let outcome = self.outcome_for(&mut notification);
@@ -919,6 +913,18 @@ mod tests {
             vec![posted[1], posted[0]],
             "the ones pushed off are remembered, newest first"
         );
+    }
+
+    #[test]
+    fn the_transport_skips_live_ids_after_an_explicit_maximum_id() {
+        let mut store = store();
+        let transport = store.transport_ids();
+        let first = store.post(notification("editor", "Saved"));
+        let mut last = notification("calendar", "Meeting");
+        last.id = u32::MAX;
+        store.post(last);
+        assert_eq!(first, 1);
+        assert_eq!(transport.next(), 2);
     }
 
     #[test]
