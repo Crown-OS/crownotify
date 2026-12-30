@@ -7,6 +7,8 @@
 
 use std::time::Duration;
 
+use motion::MotionPolicy;
+
 use crate::util::spring::Spring;
 
 /// Reveal-space velocity a dismissal starts with, in card widths per second.
@@ -39,19 +41,28 @@ pub struct CardMotion {
 
 impl CardMotion {
     /// A card that has just been posted, entering at `offset` from the top of
-    /// the window.
-    pub fn entering(now: Duration, offset: f32) -> Self {
+    /// the window, and moving as `policy` says.
+    pub fn entering(now: Duration, offset: f32, policy: MotionPolicy) -> Self {
         let mut reveal = Spring::new(0.0, motion::Spring::smooth());
+        reveal.follow(policy);
         reveal.set_target(now, 1.0);
+        let mut resting_place = Spring::new(offset, motion::Spring::smooth());
+        resting_place.follow(policy);
         Self {
             phase: Phase::Entering,
             reveal,
             // Starts *at* its offset rather than springing to it: a new card
             // has no previous position to slide from, and animating one in
             // would make the whole stack lurch every time a toast arrives.
-            offset: Spring::new(offset, motion::Spring::smooth()),
+            offset: resting_place,
             drag: 0.0,
         }
+    }
+
+    /// Moves the card as `policy` says from now on.
+    pub fn follow(&mut self, policy: MotionPolicy) {
+        self.reveal.follow(policy);
+        self.offset.follow(policy);
     }
 
     /// Slides the card to a new place in the stack.
@@ -150,13 +161,17 @@ mod tests {
 
     const CARD_WIDTH: f32 = 376.0;
 
+    fn entering(offset: f32) -> CardMotion {
+        CardMotion::entering(Duration::ZERO, offset, MotionPolicy::Standard)
+    }
+
     fn ms(millis: u64) -> Duration {
         Duration::from_millis(millis)
     }
 
     #[test]
     fn an_entering_card_settles_and_becomes_resting() {
-        let mut card = CardMotion::entering(Duration::ZERO, 12.0);
+        let mut card = entering(12.0);
         assert_eq!(card.phase, Phase::Entering);
         assert!(
             card.alpha(Duration::ZERO) < 0.01,
@@ -171,8 +186,20 @@ mod tests {
     }
 
     #[test]
+    fn without_motion_a_card_is_in_its_place_at_once_and_gone_at_once() {
+        let mut card = CardMotion::entering(Duration::ZERO, 12.0, MotionPolicy::None);
+        assert!(card.settle(Duration::ZERO));
+        assert_eq!(card.phase, Phase::Resting);
+        card.set_offset(Duration::ZERO, 40.0);
+        assert_eq!(card.top(Duration::ZERO), 40.0);
+        assert_eq!(card.translate_x(Duration::ZERO, CARD_WIDTH), 0.0);
+        card.leave(Duration::ZERO);
+        assert!(!card.settle(Duration::ZERO));
+    }
+
+    #[test]
     fn a_leaving_card_finishes_and_reports_that_it_can_be_dropped() {
-        let mut card = CardMotion::entering(Duration::ZERO, 0.0);
+        let mut card = entering(0.0);
         card.settle(ms(5_000));
         card.leave(ms(5_000));
         assert!(card.settle(ms(5_016)), "dropped on its first frame");
@@ -181,7 +208,7 @@ mod tests {
 
     #[test]
     fn alpha_and_translation_stay_in_range_for_the_whole_life_of_a_card() {
-        let mut card = CardMotion::entering(Duration::ZERO, 0.0);
+        let mut card = entering(0.0);
         for frame in 0..120 {
             let now = ms(frame * 16);
             if frame == 60 {
@@ -196,7 +223,7 @@ mod tests {
 
     #[test]
     fn a_dismissal_moves_visibly_on_its_first_frame() {
-        let mut card = CardMotion::entering(Duration::ZERO, 0.0);
+        let mut card = entering(0.0);
         card.settle(ms(5_000));
         card.leave(ms(5_000));
         assert!(card.translate_x(ms(5_016), CARD_WIDTH) > 4.0);
@@ -204,7 +231,7 @@ mod tests {
 
     #[test]
     fn a_slow_flick_is_never_slower_than_a_plain_dismissal() {
-        let mut plain = CardMotion::entering(Duration::ZERO, 0.0);
+        let mut plain = entering(0.0);
         let mut flicked = plain;
         plain.leave(ms(5_000));
         flicked.leave_with_velocity(ms(5_000), dismiss_velocity(10.0, CARD_WIDTH));
@@ -216,7 +243,7 @@ mod tests {
 
     #[test]
     fn leaving_twice_does_not_restart_the_animation() {
-        let mut card = CardMotion::entering(Duration::ZERO, 0.0);
+        let mut card = entering(0.0);
         card.settle(ms(5_000));
         card.leave(ms(5_000));
         let gone = card.translate_x(ms(5_050), CARD_WIDTH);
@@ -226,7 +253,7 @@ mod tests {
 
     #[test]
     fn re_flowing_the_stack_slides_the_card_to_its_new_offset() {
-        let mut card = CardMotion::entering(Duration::ZERO, 100.0);
+        let mut card = entering(100.0);
         card.set_offset(Duration::ZERO, 40.0);
         let midway = card.top(ms(16));
         assert!(midway < 100.0 && midway > 40.0, "{midway}");
@@ -235,7 +262,7 @@ mod tests {
 
     #[test]
     fn a_drag_carries_the_card_with_the_pointer() {
-        let mut card = CardMotion::entering(Duration::ZERO, 0.0);
+        let mut card = entering(0.0);
         card.drag = 25.0;
         assert_eq!(card.translate_x(ms(5_000), CARD_WIDTH), 25.0);
     }

@@ -12,6 +12,8 @@
 
 use std::time::Duration;
 
+use motion::MotionPolicy;
+
 use crate::{ui::theme::Metrics, util::spring::Spring};
 
 /// How many cards peek out from behind the top of a collapsed deck.
@@ -156,6 +158,11 @@ impl Deck {
             key: key.into(),
             unfurl: Spring::new(0.0, motion::Spring::snappy()),
         }
+    }
+
+    /// Unfurls the deck as `policy` says from now on.
+    pub fn follow(&mut self, policy: MotionPolicy) {
+        self.unfurl.follow(policy);
     }
 
     pub fn key(&self) -> &str {

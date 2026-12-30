@@ -323,8 +323,10 @@ fn slide(cx: &mut Cx, panel: Panel, board: BoardHandle) {
     }
     cx.request_animation_frame(move |cx, now| {
         let target = if panel.open.get(cx) { 1.0 } else { 0.0 };
+        let policy = cx.motion_policy().get(cx);
         let (position, at_rest) = panel.slide.update(cx, |slide| {
             slide.scheduled = false;
+            slide.spring.follow(policy);
             slide.spring.set_target(now, target);
             (slide.spring.value(now), slide.spring.at_rest(now))
         });
