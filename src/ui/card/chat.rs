@@ -9,8 +9,8 @@
 use crownui::{
     ext::{Key, NamedKey},
     prelude::{
-        Cx, Listeners, Runtime, Signal, Styled, View, bind, component, hstack, show, text,
-        text_field, vstack,
+        Cx, Listeners, Runtime, Semantic, Signal, Styled, View, bind, component, hstack, show,
+        text, text_field, vstack,
     },
 };
 
@@ -122,6 +122,9 @@ fn reply(env: Env, notification: Signal<Notification>) -> impl View {
                         metrics.field_height,
                         "Send",
                     )
+                    .disabled(bind(move |runtime| {
+                        draft.with(runtime, |draft| is_blank(draft))
+                    }))
                     .on_click(tap(submit)),
                 ))
                 .gap(CONTROL_SPACING)
@@ -132,6 +135,7 @@ fn reply(env: Env, notification: Signal<Notification>) -> impl View {
                         env.reply.set(cx, None);
                     }
                 })
+                .focusable(false)
                 .on_click(tap(|_| {}))
             },
             move || {
@@ -147,12 +151,16 @@ fn reply(env: Env, notification: Signal<Notification>) -> impl View {
 /// message, and leaves the field open with whatever was typed.
 fn send(cx: &mut Cx, env: Env, id: NotificationId, draft: Signal<String>) {
     let text = draft.get(cx);
-    if text.trim().is_empty() {
+    if is_blank(&text) {
         return;
     }
     env.send(cx, Request::Reply(id, text));
     draft.set(cx, String::new());
     env.reply.set(cx, None);
+}
+
+fn is_blank(draft: &str) -> bool {
+    draft.trim().is_empty()
 }
 
 fn sender(notification: &Notification) -> &str {
