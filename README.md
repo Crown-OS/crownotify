@@ -67,7 +67,7 @@ notify-send "Hello" "from crownotify"
 Crownotify reads `$XDG_CONFIG_HOME/crownotify/config.toml` (usually `~/.config/crownotify/config.toml`) once at startup. Every field is optional. A missing file means all defaults are used. A malformed file logs a warning and also falls back to the defaults.
 
 ```toml
-appearance = "auto"          # auto | light | dark
+appearance = "auto"          # auto (follow the CrownOS appearance) | light | dark
 default_timeout_ms = 5000
 # critical_timeout_ms = 30000  # unset: critical notifications never expire
 max_toasts = 5

@@ -28,23 +28,11 @@ const CONFIG_RELATIVE_PATH: &str = "crownotify/config.toml";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AppearancePreference {
-    /// Follow the system. CrownOS has no appearance daemon to ask yet, so this
-    /// resolves to light — see [`AppearancePreference::prefers_dark`].
+    /// Follow the CrownOS appearance settings.
     #[default]
     Auto,
     Light,
     Dark,
-}
-
-impl AppearancePreference {
-    /// Whether the dark theme should be built.
-    ///
-    /// Kept here, rather than as a `From` impl on the UI's `Appearance`, so
-    /// that the config module stays free of any dependency on the renderer and
-    /// remains testable on its own.
-    pub fn prefers_dark(self) -> bool {
-        matches!(self, Self::Dark)
-    }
 }
 
 /// Overrides for one application, keyed by
@@ -365,11 +353,8 @@ timeout_ms = 20000
     }
 
     #[test]
-    fn appearance_defaults_to_auto_and_only_dark_asks_for_the_dark_theme() {
-        assert_eq!(AppearancePreference::default(), AppearancePreference::Auto);
-        assert!(!AppearancePreference::Auto.prefers_dark());
-        assert!(!AppearancePreference::Light.prefers_dark());
-        assert!(AppearancePreference::Dark.prefers_dark());
+    fn appearance_defaults_to_the_one_of_the_system() {
+        assert_eq!(Config::default().appearance, AppearancePreference::Auto);
     }
 
     #[test]

@@ -22,7 +22,7 @@ use crate::{
             relative_time,
         },
         env::Env,
-        widget::{ButtonStyle, Symbol, measured, menu, pill, round_button, tap},
+        widget::{ButtonStyle, Symbol, expandable, measured, menu, pill, round_button, tap},
     },
 };
 
@@ -243,18 +243,22 @@ fn actions_row(activation: Activation, actions: Vec<Action>) -> impl View {
                 hstack(pills).gap(CONTROL_SPACING).grow(1.0),
                 // Always mounted, and only as wide as it needs to be: the row
                 // learns whether anything spills once the pills are measured.
-                round_button(
-                    Symbol::ChevronDown,
-                    theme.palette.field,
-                    theme.palette.secondary,
-                    chevron,
-                    "More actions",
+                expandable(
+                    round_button(
+                        Symbol::ChevronDown,
+                        theme.palette.field,
+                        theme.palette.secondary,
+                        chevron,
+                        "More actions",
+                    )
+                    .on_click(tap(move |cx| open.update(cx, |open| *open = !*open))),
+                    move |runtime| open.get(runtime),
                 )
                 .w(bind(
                     move |runtime| if spills(runtime) { chevron } else { 0.0 },
                 ))
                 .hidden(bind(move |runtime| !spills(runtime)))
-                .on_click(tap(move |cx| open.update(cx, |open| *open = !*open))),
+                .shrink(0.0),
                 probe,
             ))
             .items_center()

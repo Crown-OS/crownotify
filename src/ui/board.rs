@@ -17,7 +17,7 @@
 
 use std::{collections::HashMap, mem, ops::Range, time::Duration};
 
-use crownui::prelude::{Cx, Rect, Runtime, Signal, Size, Store};
+use crownui::prelude::{Cx, MotionPolicy, Rect, Runtime, Signal, Size, Store};
 
 use crate::{
     model::{Notification, NotificationId},
@@ -97,6 +97,8 @@ pub struct Board {
     stack: Stack,
     size: Size,
     scroll: Spring,
+    /// How the user wants motion played, as of the last frame.
+    policy: MotionPolicy,
     heads: HashMap<String, Signal<Frame>>,
     intents: Vec<Intent>,
     scheduled: bool,
@@ -124,6 +126,7 @@ impl BoardHandle {
                 stack: Stack::default(),
                 size: Size::ZERO,
                 scroll: Spring::new(0.0, motion::Spring::smooth()),
+                policy: MotionPolicy::default(),
                 heads: HashMap::new(),
                 intents: Vec::new(),
                 scheduled: false,
@@ -239,8 +242,10 @@ impl BoardHandle {
             return;
         }
         cx.request_animation_frame(move |cx, now| {
+            let policy = cx.motion_policy().get(cx);
             let step = self.board.update(cx, |board| {
                 board.scheduled = false;
+                board.follow(policy);
                 board.step(now)
             });
             for (frame, value) in step.frames {
@@ -281,6 +286,21 @@ impl Board {
         self.decks.clear();
         self.intents.clear();
         self.scroll.snap(0.0);
+    }
+
+    /// Plays every spring as `policy` says; without motion, the ones in flight
+    /// land.
+    fn follow(&mut self, policy: MotionPolicy) {
+        if mem::replace(&mut self.policy, policy) == policy {
+            return;
+        }
+        self.scroll.follow(policy);
+        for (deck, _) in &mut self.decks {
+            deck.follow(policy);
+        }
+        for tile in &mut self.tiles {
+            tile.motion.follow(policy);
+        }
     }
 
     /// The key of the deck `id` heads while that deck is collapsed. A deck of
@@ -357,6 +377,7 @@ impl Board {
                 Some(index) => old_decks.swap_remove(index),
                 None => Deck::new(key.clone()),
             };
+            deck.follow(self.policy);
             deck.sync_len(members.len());
             if members.len() > 1 {
                 heads.push(DeckHead {
@@ -378,7 +399,7 @@ impl Board {
                     }
                     None => Tile {
                         notification: notification.clone(),
-                        motion: CardMotion::entering(now, entering_at),
+                        motion: CardMotion::entering(now, entering_at, self.policy),
                         height: 0.0,
                         frame: None,
                     },
@@ -609,6 +630,7 @@ mod tests {
             stack: Stack::default(),
             size: Size::new(400.0, 900.0),
             scroll: Spring::new(0.0, motion::Spring::smooth()),
+            policy: MotionPolicy::default(),
             heads: HashMap::new(),
             intents: Vec::new(),
             scheduled: false,
@@ -675,6 +697,34 @@ mod tests {
         let step = board.step(Duration::from_secs(10));
         assert_eq!(ids(&board), vec![2]);
         assert!(step.cards.is_some(), "the views were not told it went");
+    }
+
+    #[test]
+    fn turning_motion_off_puts_every_card_in_its_place_with_the_next_frame() {
+        let mut board = board(Side::Toasts);
+        let mail = [note("Mail", 1), note("Mail", 2), note("Chat", 3)];
+        board.reconcile(&mail, Duration::ZERO);
+        board.step(Duration::from_secs(5));
+        let now = Duration::from_secs(6);
+        board.intents.push(Intent::Toggle("mail".into()));
+        board.intents.push(Intent::Show(mail[..2].to_vec()));
+        assert!(board.step(now).moving);
+
+        board.follow(MotionPolicy::None);
+        let step = board.step(now + Duration::from_millis(16));
+        assert!(!step.moving, "a board without motion asked for a frame");
+        assert!(step.cards.is_some(), "the leaving card is still there");
+        assert_eq!(ids(&board).len(), 2);
+        assert_eq!(board.decks[0].0.unfurl(now), 1.0);
+    }
+
+    #[test]
+    fn a_card_posted_without_motion_never_moves() {
+        let mut board = board(Side::Toasts);
+        board.follow(MotionPolicy::None);
+        board.intents.push(Intent::Show(vec![note("Mail", 1)]));
+        assert!(!board.step(Duration::from_secs(1)).moving);
+        assert_eq!(board.tiles[0].motion.phase, Phase::Resting);
     }
 
     #[test]

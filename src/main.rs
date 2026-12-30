@@ -17,25 +17,21 @@
 //! `org.freedesktop.Notifications`, and in that case everything CrownOS itself
 //! sends — over crownos-ipc — still works.
 
-use std::{
-    sync::{Arc, atomic::AtomicU32},
-    thread,
-};
+use std::thread;
 
 use anyhow::Context;
 use crownotify::{
     config::Config,
     daemon, dbus,
     ipc::{Incoming, IncomingSender, Outgoing, OutgoingReceiver},
-    store::Store,
-    ui::{Appearance, NotificationSurfaces, Theme},
+    store::{NotificationIds, Store},
+    ui::NotificationSurfaces,
 };
 
 fn main() -> anyhow::Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
     let config = Config::load();
-    let theme = Theme::for_appearance(Appearance::from(config.appearance));
 
     let mut store = Store::new(config.store());
     if let Some(mode) = config.initial_focus_mode()
@@ -46,7 +42,7 @@ fn main() -> anyhow::Result<()> {
     // Taken before the store moves to the core thread: the D-Bus thread has to
     // allocate ids from the same counter, because `Notify` must return an id
     // long before the core has seen the notification.
-    let ids = store.id_counter();
+    let ids = store.transport_ids();
 
     let (incoming_sender, incoming) = calloop::channel::channel::<Incoming>();
     let (outgoing, outgoing_receiver) = async_channel::unbounded::<Outgoing>();
@@ -58,7 +54,7 @@ fn main() -> anyhow::Result<()> {
         .spawn(move || smol::block_on(session_bus(incoming_sender, ids, outgoing_receiver)))
         .context("spawning the session-bus thread")?;
 
-    let surfaces = NotificationSurfaces::new(theme, config, core.requests, core.snapshots);
+    let surfaces = NotificationSurfaces::new(config, core.requests, core.snapshots);
     crownui::run_surfaces(surfaces).context("running the crownotify windows")
 }
 
@@ -68,7 +64,7 @@ fn main() -> anyhow::Result<()> {
 /// Neither failure ends the daemon: losing the freedesktop interface costs
 /// third-party notifications, and taking the whole server down instead would
 /// also cost every CrownOS one.
-async fn session_bus(incoming: IncomingSender, ids: Arc<AtomicU32>, outgoing: OutgoingReceiver) {
+async fn session_bus(incoming: IncomingSender, ids: NotificationIds, outgoing: OutgoingReceiver) {
     let connection = match dbus::serve(incoming, ids).await {
         Ok(connection) => connection,
         Err(error) => {

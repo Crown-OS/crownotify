@@ -11,7 +11,11 @@ use crownui::{
 
 use crate::{
     model::Action,
-    ui::{action::CardAction, activation::Activation, widget::tap::tap},
+    ui::{
+        action::CardAction,
+        activation::Activation,
+        widget::{button::FOCUS_RING, tap::tap},
+    },
 };
 
 const ROW_HEIGHT: f32 = 30.0;
@@ -34,6 +38,11 @@ pub fn menu(activation: Activation, items: Vec<Action>) -> Element<impl Kind> {
                 .rounded(ROW_RADIUS)
                 .cursor(CursorIcon::Pointer)
                 .hover(move |variant| variant.bg(theme.palette.separator))
+                .focus_visible(move |variant| {
+                    variant
+                        .border(FOCUS_RING)
+                        .border_color(theme.palette.accent)
+                })
                 .role(Role::Button)
                 .label(label)
                 .on_click(tap(move |cx| {

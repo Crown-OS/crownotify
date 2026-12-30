@@ -13,8 +13,8 @@
 //! the UI thread only through a `calloop::channel`. That leaves one problem:
 //! `Notify` has to return the notification's id to its caller *now*, long
 //! before the UI thread wakes up and files it. So this side allocates the id
-//! itself, from the `Arc<AtomicU32>` the [`Store`](crate::store::Store) hands
-//! out through [`Store::id_counter`](crate::store::Store::id_counter), and
+//! itself, from the `NotificationIds` the [`Store`](crate::store::Store) hands
+//! out through [`Store::transport_ids`](crate::store::Store::transport_ids), and
 //! sends the notification with the id already set — which
 //! [`Store::post`](crate::store::Store::post) honours. One counter, two
 //! allocators, no collisions and no round trip.
@@ -32,7 +32,7 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, atomic::AtomicU32},
+    sync::{Arc, Mutex},
 };
 
 use anyhow::Context;
@@ -50,7 +50,7 @@ use crate::{
         Action, Call, Chat, CloseReason, Content, Icon, ImageData, Music, Notification,
         NotificationId, Progress, RelayDevice, Timeout, Urgency,
     },
-    store::allocate_id,
+    store::NotificationIds,
     util::markup::plain_text,
 };
 
@@ -94,14 +94,14 @@ pub struct Notifications {
     /// It is held for the duration of a `send` into an unbounded queue, which
     /// never blocks.
     incoming: Mutex<IncomingSender>,
-    ids: Arc<AtomicU32>,
+    ids: NotificationIds,
 }
 
 impl Notifications {
-    pub fn new(incoming: IncomingSender, ids: Arc<AtomicU32>) -> Self {
+    pub fn new(incoming: IncomingSender, ids: impl Into<NotificationIds>) -> Self {
         Self {
             incoming: Mutex::new(incoming),
-            ids,
+            ids: ids.into(),
         }
     }
 
@@ -174,7 +174,7 @@ impl Notifications {
         let id = if replaces_id != 0 {
             replaces_id
         } else {
-            allocate_id(&self.ids)
+            self.ids.next()
         };
 
         // Taken first because it is the one hint that has to be moved out of
@@ -299,7 +299,10 @@ impl Notifications {
 /// should answer. Claiming the name fails when another notification server is
 /// already running, which is the correct outcome — two servers fighting over
 /// the same notifications is worse than one refusing to start.
-pub async fn serve(incoming: IncomingSender, ids: Arc<AtomicU32>) -> anyhow::Result<Connection> {
+pub async fn serve(
+    incoming: IncomingSender,
+    ids: impl Into<NotificationIds>,
+) -> anyhow::Result<Connection> {
     connection::Builder::session()
         .context("connecting to the session bus")?
         .name(BUS_NAME)

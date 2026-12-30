@@ -13,7 +13,10 @@
 //! compositor with no background effect, where crownui falls back to an in-app
 //! blur and the fill is most of what stands between the text and the wallpaper.
 
-use crownui::prelude::{Color, Material, MaterialBlur, Styled, WHITE};
+use crownui::{
+    kit,
+    prelude::{Color, Material, MaterialBlur, Styled, WHITE},
+};
 
 use crate::config::AppearancePreference;
 
@@ -26,7 +29,6 @@ pub enum Appearance {
 }
 
 impl Appearance {
-    /// The appearance the user's [`AppearancePreference`] resolves to.
     pub fn from_prefers_dark(prefers_dark: bool) -> Self {
         if prefers_dark {
             Self::Dark
@@ -37,12 +39,6 @@ impl Appearance {
 
     pub fn is_dark(self) -> bool {
         matches!(self, Self::Dark)
-    }
-}
-
-impl From<AppearancePreference> for Appearance {
-    fn from(preference: AppearancePreference) -> Self {
-        Self::from_prefers_dark(preference.prefers_dark())
     }
 }
 
@@ -82,6 +78,18 @@ impl Theme {
             Appearance::Light => Self::light(),
             Appearance::Dark => Self::dark(),
         }
+    }
+
+    /// The theme `settings` describe: their accent, and their appearance unless `preference`
+    /// names one.
+    pub fn configured(preference: AppearancePreference, settings: &kit::Theme) -> Self {
+        let mut theme = Self::for_appearance(match preference {
+            AppearancePreference::Auto => Appearance::from_prefers_dark(settings.mode.is_dark()),
+            AppearancePreference::Light => Appearance::Light,
+            AppearancePreference::Dark => Appearance::Dark,
+        });
+        theme.palette.accent = settings.accent.end;
+        theme
     }
 
     /// What the compositor is asked to render behind a card.
@@ -432,20 +440,22 @@ mod tests {
     }
 
     #[test]
-    fn appearance_follows_the_configured_preference() {
-        assert_eq!(
-            Appearance::from(AppearancePreference::Dark),
-            Appearance::Dark
-        );
-        assert_eq!(
-            Appearance::from(AppearancePreference::Light),
-            Appearance::Light
-        );
-        assert_eq!(
-            Appearance::from(AppearancePreference::Auto),
-            Appearance::Light,
-            "auto resolves to light until CrownOS has an appearance daemon"
-        );
-        assert_eq!(Theme::default().palette, Theme::light().palette);
+    fn auto_follows_the_appearance_of_the_system() {
+        for (settings, expected) in [
+            (kit::Theme::light(), Theme::light()),
+            (kit::Theme::dark(), Theme::dark()),
+        ] {
+            let theme = Theme::configured(AppearancePreference::Auto, &settings);
+            assert_eq!(theme.palette.card, expected.palette.card);
+            assert_eq!(theme.palette.primary, expected.palette.primary);
+        }
+    }
+
+    #[test]
+    fn a_named_appearance_outranks_the_system_but_keeps_its_accent() {
+        let settings = kit::Theme::light();
+        let theme = Theme::configured(AppearancePreference::Dark, &settings);
+        assert_eq!(theme.palette.card, Palette::dark().card);
+        assert_eq!(theme.palette.accent, settings.accent.end);
     }
 }
