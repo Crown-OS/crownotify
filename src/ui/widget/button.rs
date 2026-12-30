@@ -14,6 +14,10 @@ use crate::ui::{
 const HOVER_MIX: f32 = 0.10;
 /// How far a pressed button's fill moves toward its foreground.
 const PRESSED_MIX: f32 = 0.20;
+/// Opacity of a button that cannot act.
+const DISABLED_OPACITY: f32 = 0.4;
+/// Width of the ring around a control the keyboard is on.
+pub const FOCUS_RING: f32 = 2.0;
 /// Horizontal padding inside a pill, either side of its label.
 const PILL_PAD_X: f32 = 12.0;
 
@@ -77,6 +81,12 @@ pub fn pill(
         .text_color(bind(move |runtime| colors(runtime).1))
         .hover(move |variant| variant.bg(shade(HOVER_MIX)))
         .active(move |variant| variant.bg(shade(PRESSED_MIX)))
+        .focus_visible(move |variant| {
+            variant
+                .border(FOCUS_RING)
+                .border_color(bind(move |runtime| colors(runtime).1))
+        })
+        .when_disabled(|variant| variant.opacity(DISABLED_OPACITY))
         .shrink(0.0)
 }
 
@@ -95,6 +105,8 @@ pub fn round_button(
         .bg(fill)
         .hover(move |variant| variant.bg(mix(fill, foreground, HOVER_MIX)))
         .active(move |variant| variant.bg(mix(fill, foreground, PRESSED_MIX)))
+        .focus_visible(move |variant| variant.border(FOCUS_RING).border_color(foreground))
+        .when_disabled(|variant| variant.opacity(DISABLED_OPACITY))
         .cursor(CursorIcon::Pointer)
         .role(Role::Button)
         .label(label)

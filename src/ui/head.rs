@@ -2,7 +2,8 @@
 //! back together, and its own Clear All.
 
 use crownui::prelude::{
-    CursorIcon, Listeners, Signal, Styled, View, bind, component, hstack, spacer, text,
+    CursorIcon, Listeners, Role, Semantic, Signal, Styled, View, bind, component, hstack, spacer,
+    text,
 };
 
 use crate::{
@@ -10,9 +11,12 @@ use crate::{
     ui::{
         board::{BoardHandle, DeckHead, Frame, Side},
         env::Env,
-        widget::{ButtonStyle, pill, takes_input, tap},
+        widget::{ButtonStyle, FOCUS_RING, pill, takes_input, tap},
     },
 };
+
+/// Corner radius of the ring around the app's name.
+const NAME_RADIUS: f32 = 4.0;
 
 pub fn head(env: Env, board: BoardHandle, deck: Signal<DeckHead>, side: Side) -> impl View {
     component(move |cx| {
@@ -36,6 +40,14 @@ pub fn head(env: Env, board: BoardHandle, deck: Signal<DeckHead>, side: Side) ->
                 .apply(text(name.to_uppercase()))
                 .truncate()
                 .cursor(CursorIcon::Pointer)
+                .rounded(NAME_RADIUS)
+                .focus_visible(move |variant| {
+                    variant
+                        .border(FOCUS_RING)
+                        .border_color(theme.palette.accent)
+                })
+                .role(Role::Button)
+                .label(format!("Collapse {name}"))
                 .on_click(tap(move |cx| board.toggle(cx, &toggle_key))),
             spacer(),
             pill("Clear All", theme, theme.palette.accent, |_| {

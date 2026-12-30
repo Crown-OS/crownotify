@@ -11,8 +11,8 @@ use crownui::{
     ext::{Key, Kind, NamedKey},
     prelude::{
         Anchor, AppConfig, Cx, Element, KeyboardInteractivity, Layer, LayerOptions, Listeners,
-        Signal, Size, Store, Styled, TRANSPARENT, View, bind, component, for_each, hstack, text,
-        vstack, zstack,
+        Role, Semantic, Signal, Size, Store, Styled, TRANSPARENT, View, bind, component, for_each,
+        hstack, text, vstack, zstack,
     },
 };
 
@@ -26,7 +26,7 @@ use crate::{
         feed,
         head::head,
         tile::tile,
-        widget::{ButtonStyle, measured, pill, reaction, takes_input, tap},
+        widget::{ButtonStyle, checked, measured, pill, reaction, takes_input, tap},
         window::Window,
     },
     util::spring::Spring,
@@ -73,6 +73,8 @@ struct Panel {
     /// Open, or still sliding shut: anything of the panel on screen.
     present: Signal<bool>,
     quiet: Signal<bool>,
+    /// Whether the daemon has no history to show.
+    empty: Signal<bool>,
     seat: Store<Option<CenterSeat>>,
 }
 
@@ -96,12 +98,14 @@ pub fn center(window: Window, seat: Option<CenterSeat>) -> impl View {
             open: cx.signal(false),
             present: cx.signal(false),
             quiet: cx.signal(false),
+            empty: cx.signal(true),
             seat: cx.store(seat),
         };
         let surface = cx.signal(Size::ZERO);
         let viewport = cx.signal(Size::ZERO);
         feed::follow(cx, snapshots, move |cx, snapshot| {
             panel.quiet.set(cx, snapshot.do_not_disturb);
+            panel.empty.set(cx, snapshot.history.is_empty());
             let open = answer_open_request(cx, panel, snapshot.center_open);
             if panel.open.get(cx) != open {
                 panel.open.set(cx, open);
@@ -134,6 +138,7 @@ pub fn center(window: Window, seat: Option<CenterSeat>) -> impl View {
                 .absolute()
                 .inset(0.0)
                 .modifier(takes_input(move |runtime| panel.present.get(runtime)))
+                .focusable(false)
                 .on_click(move |cx, _| close(cx)),
             panel_view(env, board, panel, viewport)
                 .left(bind(move |runtime| {
@@ -162,6 +167,7 @@ fn panel_view(
     let palette = theme.palette;
     let accent = palette.accent;
     let quiet = panel.quiet;
+    let empty = panel.empty;
     vstack((
         hstack((
             theme
@@ -172,21 +178,26 @@ fn panel_view(
                 .font_weight(TITLE_WEIGHT)
                 .grow(1.0),
             pill("Clear All", theme, accent, |_| ButtonStyle::Tinted)
+                .disabled(bind(move |runtime| empty.get(runtime)))
                 .on_click(tap(move |cx| env.send(cx, Request::ClearHistory))),
         ))
         .items_center()
         .h(theme.metrics.button),
-        hstack((pill("Do Not Disturb", theme, accent, move |runtime| {
-            if quiet.get(runtime) {
-                ButtonStyle::Filled(accent)
-            } else {
-                ButtonStyle::Plain
-            }
-        })
-        .on_click(tap(move |cx| {
-            let enabled = quiet.get(cx);
-            env.send(cx, Request::SetDoNotDisturb(!enabled));
-        })),))
+        hstack((checked(
+            pill("Do Not Disturb", theme, accent, move |runtime| {
+                if quiet.get(runtime) {
+                    ButtonStyle::Filled(accent)
+                } else {
+                    ButtonStyle::Plain
+                }
+            })
+            .role(Role::Switch)
+            .on_click(tap(move |cx| {
+                let enabled = quiet.get(cx);
+                env.send(cx, Request::SetDoNotDisturb(!enabled));
+            })),
+            move |runtime| quiet.get(runtime),
+        ),))
         .mt(8.0),
         measured(
             (
@@ -218,6 +229,19 @@ fn panel_view(
         .on_wheel(move |cx, event| {
             board.scroll_by(cx, event.detail().delta.to_pixels(NOTCH).y);
         }),
+        hstack((theme.text.body.apply(text("No Notifications")),))
+            .absolute()
+            .top(HEADER_HEIGHT)
+            .left(0.0)
+            .right(0.0)
+            .bottom(PAD)
+            .items_center()
+            .justify_center()
+            .pointer_events_none()
+            // A cleared card is still on its way out after the daemon has forgotten it.
+            .hidden(bind(move |runtime| {
+                !empty.get(runtime) || board.cards.with(runtime, |cards| !cards.is_empty())
+            })),
         // The hairline down the panel's leading edge.
         hstack(())
             .absolute()

@@ -10,8 +10,12 @@ use crownotify::{
     model::{Action, ActionKind, Call, Chat, CloseReason, Content, Notification, Progress},
     profile::table::Profiles,
     ui::{
-        Activation, CardAction, Theme, Window, card::card_content, center, env::Env, popup,
-        widget::NodeRef,
+        Activation, CardAction, Theme, Window,
+        card::card_content,
+        center,
+        env::Env,
+        popup,
+        widget::{FOCUS_RING, NodeRef},
     },
 };
 use crowntest::{Query, Role, TestApp, role};
@@ -189,11 +193,14 @@ fn actions_that_do_not_fit_open_from_the_chevron() {
         .find(role(Role::Button).name("More actions"))
         .bounds;
     assert!(chevron.size.width > 0.0, "the chevron was squeezed away");
+    let more_actions = || role(Role::Button).name("More actions");
+    assert_eq!(
+        harness.app.find(more_actions()).states.expanded,
+        Some(false)
+    );
 
-    harness
-        .app
-        .click(role(Role::Button).name("More actions"))
-        .settle();
+    harness.app.click(more_actions()).settle();
+    assert_eq!(harness.app.find(more_actions()).states.expanded, Some(true));
     harness
         .app
         .click(role(Role::Button).name("Remind me later"));
@@ -248,25 +255,7 @@ fn a_call_is_answered_and_declined_from_its_own_buttons() {
 
 #[test]
 fn an_inline_reply_takes_the_keyboard_only_while_it_is_open() {
-    let chat = Notification::builder("Signal")
-        .id(9)
-        .summary("Ada")
-        .body("Are we still on for five?")
-        .content(Content::Chat(Chat {
-            conversation_id: "thread-7".into(),
-            sender: "Ada".into(),
-            avatar: None,
-            sent_at: Local::now(),
-        }))
-        .action(Action {
-            key: "inline-reply".into(),
-            label: "Reply".into(),
-            kind: ActionKind::InlineReply {
-                placeholder: "Reply to Ada".into(),
-            },
-        })
-        .build();
-    let mut harness = Harness::popup(toasts(vec![chat]));
+    let mut harness = Harness::popup(toasts(vec![chat(9)]));
     assert_ne!(harness.keyboard(), Some(KeyboardInteractivity::OnDemand));
 
     harness.app.click(role(Role::Button).name("Reply")).settle();
@@ -348,7 +337,7 @@ fn an_open_center_lists_history_and_closes_on_escape_or_outside_click() {
 
     harness
         .app
-        .focus(role(Role::Button).name("Do Not Disturb"))
+        .focus(role(Role::Switch).name("Do Not Disturb"))
         .press_key("Escape");
     harness.app.pointer_down(20.0, 20.0).pointer_up(20.0, 20.0);
     assert_eq!(
@@ -364,7 +353,7 @@ fn the_center_header_clears_history_and_toggles_do_not_disturb() {
         center_open: true,
         ..Snapshot::default()
     });
-    harness.app.click(role(Role::Button).name("Do Not Disturb"));
+    harness.app.click(role(Role::Switch).name("Do Not Disturb"));
     harness.app.click(role(Role::Button).name("Clear All"));
     assert_eq!(
         harness.sent(),
@@ -606,4 +595,133 @@ fn dismissing_a_toast_raises_nothing() {
         harness.sent(),
         vec![Request::Perform(1, CardAction::Dismiss)]
     );
+}
+
+fn open_center(history: Vec<Notification>) -> Harness {
+    Harness::center(Snapshot {
+        history,
+        center_open: true,
+        ..Snapshot::default()
+    })
+}
+
+fn chat(id: u32) -> Notification {
+    Notification::builder("Signal")
+        .id(id)
+        .summary("Ada")
+        .body("Are we still on for five?")
+        .content(Content::Chat(Chat {
+            conversation_id: "thread-7".into(),
+            sender: "Ada".into(),
+            avatar: None,
+            sent_at: Local::now(),
+        }))
+        .action(Action {
+            key: "inline-reply".into(),
+            label: "Reply".into(),
+            kind: ActionKind::InlineReply {
+                placeholder: "Reply to Ada".into(),
+            },
+        })
+        .build()
+}
+
+#[test]
+fn escape_closes_a_center_that_nothing_in_has_focus_yet() {
+    let mut harness = open_center(vec![mail(3, "Old news")]);
+    harness.app.press_key("Escape");
+    assert_eq!(harness.sent(), vec![Request::SetCenterOpen(false)]);
+}
+
+#[test]
+fn a_center_with_no_history_says_so_and_has_nothing_to_clear() {
+    let clear_all = || role(Role::Button).name("Clear All");
+    let mut empty = open_center(Vec::new());
+    assert!(empty.app.exists(label("No Notifications")));
+    assert!(empty.app.find(clear_all()).states.disabled);
+
+    let mut filled = open_center(vec![mail(3, "Old news")]);
+    assert!(!filled.app.exists(label("No Notifications")));
+    assert!(!filled.app.find(clear_all()).states.disabled);
+}
+
+#[test]
+fn do_not_disturb_announces_whether_it_is_on() {
+    for do_not_disturb in [false, true] {
+        let mut harness = Harness::center(Snapshot {
+            center_open: true,
+            do_not_disturb,
+            ..Snapshot::default()
+        });
+        let switch = harness.app.find(role(Role::Switch).name("Do Not Disturb"));
+        assert_eq!(switch.states.checked, Some(do_not_disturb));
+    }
+}
+
+#[test]
+fn delete_dismisses_the_card_the_keyboard_is_on() {
+    let mut harness = open_center(vec![mail(3, "Old news")]);
+    harness
+        .app
+        .focus(role(Role::ListItem).name("Mail: Old news"))
+        .press_key("Delete");
+    assert_eq!(
+        harness.sent(),
+        vec![Request::Perform(3, CardAction::Dismiss)]
+    );
+}
+
+#[test]
+fn delete_in_a_reply_edits_the_reply() {
+    let mut harness = Harness::popup(toasts(vec![chat(9)]));
+    harness.app.click(role(Role::Button).name("Reply")).settle();
+    harness.app.type_text("on my way").press_key("Delete");
+    assert!(harness.sent().is_empty(), "the card was dismissed");
+}
+
+#[test]
+fn a_reply_can_be_sent_only_once_there_is_something_in_it() {
+    let send = || role(Role::Button).name("Send");
+    let mut harness = Harness::popup(toasts(vec![chat(9)]));
+    harness.app.click(role(Role::Button).name("Reply")).settle();
+    assert!(harness.app.find(send()).states.disabled);
+
+    harness.app.type_text("  ").settle();
+    assert!(harness.app.find(send()).states.disabled);
+
+    harness.app.type_text("yes").settle();
+    assert!(!harness.app.find(send()).states.disabled);
+    harness.app.click(send());
+    assert_eq!(harness.sent(), vec![Request::Reply(9, "  yes".into())]);
+}
+
+#[test]
+fn the_name_above_an_open_deck_puts_the_deck_back_together() {
+    let mut harness = Harness::popup(toasts(vec![mail(1, "First"), mail(2, "Second")]));
+    harness.app.click(label("Second")).settle();
+    harness
+        .app
+        .focus(role(Role::Button).name("Collapse Mail"))
+        .press_key("Enter")
+        .settle();
+    assert!(!harness.app.exists(role(Role::Button).name("Clear All")));
+    assert!(harness.sent().is_empty());
+}
+
+#[test]
+fn only_the_control_the_keyboard_is_on_wears_a_focus_ring() {
+    let mut harness = open_center(vec![mail(3, "Old news")]);
+    let rings = |app: &mut TestApp| {
+        app.ui()
+            .cx()
+            .tree()
+            .iter()
+            .filter(|(_, node)| node.visual().border_width == FOCUS_RING)
+            .count()
+    };
+    assert_eq!(rings(&mut harness.app), 0);
+    for _ in 0..3 {
+        harness.app.press_key("Tab").settle();
+        assert_eq!(rings(&mut harness.app), 1);
+    }
 }
